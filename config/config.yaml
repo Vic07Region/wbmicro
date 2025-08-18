@@ -1,0 +1,9 @@
+postgres_dsn: "postgres://order_user:order_pass@localhost:5432/orders?sslmode=disable"
+kafka_brokers: "broker:9092"
+kafka_topic: "orders"
+kafka_group: "order_service"
+http_addr: ":8081"
+cache_capacity: 10000
+cache_ttl: "5m"
+warmup_limit: 1000
+query_ttl: "10s"

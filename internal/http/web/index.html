@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+<head>
+    <meta charset="utf-8"/>
+    <title>Order View</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"/>
+    <style>
+        body{font-family:system-ui,Arial,sans-serif;margin:2rem;max-width:900px}
+        input,button{font-size:1rem;padding:.6rem}
+        pre{background:#111;color:#eee;padding:1rem;border-radius:8px;overflow:auto}
+        .row{display:flex;gap:.5rem}
+    </style>
+</head>
+<body>
+<h1>Order View</h1>
+<div class="row">
+    <input id="oid" placeholder="order_uid" style="flex:1"/>
+    <button id="btn">Find</button>
+</div>
+<p id="msg"></p>
+<pre id="out">{}</pre>
+<script>
+    const out = document.getElementById('out');
+    const msg = document.getElementById('msg');
+    document.getElementById('btn').onclick = async () => {
+        const id = document.getElementById('oid').value.trim();
+        if(!id){ msg.textContent="Введите order_uid"; return; }
+        msg.textContent = "Загрузка...";
+        try{
+            const res = await fetch('/order/'+encodeURIComponent(id));
+            if(!res.ok){ out.textContent = "{}"; msg.textContent = "Не найдено"; return; }
+            const data = await res.json();
+            out.textContent = JSON.stringify(data, null, 2);
+            msg.textContent = "OK";
+        }catch(e){ msg.textContent = "Ошибка: "+e; }
+    };
+</script>
+</body>
+</html>
