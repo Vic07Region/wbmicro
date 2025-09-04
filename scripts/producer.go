@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math/rand"
 	"os"
@@ -11,28 +12,36 @@ import (
 	"syscall"
 	"time"
 
-	kafka "github.com/segmentio/kafka-go"
+	"github.com/brianvoe/gofakeit/v6"
+	"github.com/segmentio/kafka-go"
 )
 
 func main() {
+	gofakeit.Seed(time.Now().UnixNano())
+
 	broker := getenv("KAFKA_BROKERS", "localhost:29092")
 	topic := getenv("KAFKA_TOPIC", "orders")
 	log.Printf("Connecting to Kafka broker %s, topic %s", broker, topic)
+
 	w := &kafka.Writer{
 		Addr:         kafka.TCP(broker),
 		Topic:        topic,
 		Balancer:     &kafka.LeastBytes{},
 		RequiredAcks: kafka.RequireAll,
 		Async:        false,
-		Logger:       log.New(os.Stdout, "kafka: ", log.LstdFlags), // ← добавь это
+		Logger:       log.New(os.Stdout, "kafka: ", log.LstdFlags),
 		ErrorLogger:  log.New(os.Stderr, "kafka-err: ", log.LstdFlags),
 	}
-	defer w.Close()
+	defer func(w *kafka.Writer) {
+		err := w.Close()
+		if err != nil {
+			return
+		}
+	}(w)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	rand.Seed(time.Now().UnixNano())
 	counter := 0
 
 	for {
@@ -59,7 +68,6 @@ func main() {
 				log.Printf("sent order %s (items=%d)", msg["order_uid"], len(msg["items"].([]any)))
 			}
 
-			// случайный интервал 1–5 сек
 			time.Sleep(time.Duration(rand.Intn(5)+1) * time.Second)
 		}
 	}
@@ -73,51 +81,79 @@ func getenv(k, d string) string {
 }
 
 func generateOrder(n int) map[string]any {
-	orderID := "order-" + strconv.Itoa(n) + "-" + randomString(6)
-	track := "TRK" + strconv.Itoa(rand.Intn(999999))
+	orderID := randomOrderID(19, []rune{'-', '*', '/'})
+	track := gofakeit.UUID()
+	orderID += fmt.Sprintf("%d", n)
 
-	// генерим items от 1 до 10
-	numItems := rand.Intn(10) + 1
+	// генерим случайное количество товаров (1-10)
+	numItems := gofakeit.Number(1, 10)
 	items := make([]any, 0, numItems)
 	for i := 0; i < numItems; i++ {
 		items = append(items, map[string]any{
-			"chrt_id":      rand.Intn(9999999),
+			"chrt_id":      gofakeit.Number(100000, 9999999),
 			"track_number": track,
-			"price":        rand.Intn(1000) + 100,
-			"rid":          randomString(12),
-			"name":         "Item-" + strconv.Itoa(i+1),
-			"sale":         rand.Intn(50),
-			"size":         strconv.Itoa(rand.Intn(5) + 1),
-			"total_price":  rand.Intn(2000) + 100,
-			"nm_id":        rand.Intn(5000000),
-			"brand":        "Brand-" + strconv.Itoa(rand.Intn(100)),
-			"status":       200 + rand.Intn(10),
+			"price":        gofakeit.Number(100, 1000),
+			"rid":          gofakeit.UUID(),
+			"name":         gofakeit.ProductName(),
+			"sale":         gofakeit.Number(0, 50),
+			"size":         strconv.Itoa(gofakeit.Number(1, 5)),
+			"total_price":  gofakeit.Number(100, 2000),
+			"nm_id":        gofakeit.Number(1, 5000000),
+			"brand":        gofakeit.Company(),
+			"status":       200 + gofakeit.Number(0, 9),
 		})
 	}
 
 	return map[string]any{
-		"order_uid":          orderID,
-		"track_number":       track,
-		"entry":              "WBIL",
-		"delivery":           map[string]string{"name": "User " + strconv.Itoa(n), "phone": "+123456" + strconv.Itoa(rand.Intn(9999)), "zip": "12345", "city": "City", "address": "Street 1", "region": "Region", "email": "user" + strconv.Itoa(n) + "@mail.com"},
-		"payment":            map[string]any{"transaction": orderID, "currency": "USD", "provider": "wbpay", "amount": rand.Intn(5000) + 100, "payment_dt": time.Now().Unix(), "bank": "alpha", "delivery_cost": rand.Intn(2000), "goods_total": rand.Intn(3000), "custom_fee": 0},
+		"order_uid":    orderID,
+		"track_number": track,
+		"entry":        "WBIL",
+		"delivery": map[string]string{
+			"name": gofakeit.Name(),
+			"phone": fmt.Sprintf(
+				"+%d%s",
+				gofakeit.Number(1, 99),
+				gofakeit.DigitN(10),
+			),
+			"zip":     gofakeit.Zip(),
+			"city":    gofakeit.City(),
+			"address": gofakeit.Street(),
+			"region":  gofakeit.State(),
+			"email":   gofakeit.Email(),
+		},
+		"payment": map[string]any{
+			"transaction":   orderID,
+			"currency":      "USD",
+			"provider":      gofakeit.Company(),
+			"amount":        gofakeit.Number(100, 5000),
+			"payment_dt":    time.Now().Unix(),
+			"bank":          gofakeit.Company(),
+			"delivery_cost": gofakeit.Number(0, 2000),
+			"goods_total":   gofakeit.Number(0, 3000),
+			"custom_fee":    0,
+		},
 		"items":              items,
 		"locale":             "en",
 		"internal_signature": "",
-		"customer_id":        "cust-" + strconv.Itoa(rand.Intn(1000)),
-		"delivery_service":   "meest",
-		"shardkey":           strconv.Itoa(rand.Intn(10)),
-		"sm_id":              rand.Intn(100),
+		"customer_id":        gofakeit.UUID(),
+		"delivery_service":   gofakeit.Company(),
+		"shardkey":           strconv.Itoa(gofakeit.Number(0, 9)),
+		"sm_id":              gofakeit.Number(0, 100),
 		"date_created":       time.Now().Format(time.RFC3339),
-		"oof_shard":          strconv.Itoa(rand.Intn(10)),
+		"oof_shard":          strconv.Itoa(gofakeit.Number(0, 9)),
 	}
 }
 
 func randomString(n int) string {
-	const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = letters[rand.Intn(len(letters))]
+	return gofakeit.LetterN(uint(n))
+}
+
+func randomOrderID(n int, badChars []rune) string {
+	if gofakeit.Number(0, 99) < 20 {
+		id := randomString(n - 1)
+		bad := string(badChars[gofakeit.Number(0, len(badChars)-1)])
+		pos := gofakeit.Number(0, len(id))
+		return id[:pos] + bad + id[pos:]
 	}
-	return string(b)
+	return randomString(n)
 }

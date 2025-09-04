@@ -3,6 +3,7 @@ package cache
 import (
 	"container/list"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -13,71 +14,92 @@ type entry[K comparable, V any] struct {
 }
 
 type LRUCache[K comparable, V any] struct {
-	mu       sync.RWMutex
-	ll       *list.List
-	cache    map[K]*list.Element
-	capacity int
-	ttl      time.Duration
+	shards      []*shard[K, V]
+	shardMask   uint32
+	shardCount  uint32
+	cleanupTick time.Duration
+	stopCh      chan struct{}
+	wg          sync.WaitGroup
+	totalItems  int64
 }
 
-func NewLRUCache[K comparable, V any](capacity int, ttl time.Duration) *LRUCache[K, V] {
-	return &LRUCache[K, V]{
-		ll:       list.New(),
-		cache:    make(map[K]*list.Element),
-		capacity: capacity,
-		ttl:      ttl,
+// capacity: суммарная желаемая вместимость по всем шартам.
+// shardCount: количество шардов; рекомендуемое значение степень двойки (4,8,16,32,...).
+// ttl: время жизни элемента (0 без TTL).
+// cleanupTick: интервал фоновоой очистки (например 1s, 5s). Если 0, используется 1s.
+
+func NewLRUCache[K comparable, V any](capacity int, shardCount int, ttl, cleanupTick time.Duration) *LRUCache[K, V] {
+	if shardCount <= 0 {
+		shardCount = 16
 	}
-}
 
-func (l *LRUCache[K, V]) Get(k K) (V, bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	var zero V
-	if el, ok := l.cache[k]; ok {
-		ent := el.Value.(entry[K, V])
-		if l.ttl > 0 && time.Now().After(ent.exp) {
-			l.ll.Remove(el)
-			delete(l.cache, k)
-			return zero, false
+	sc := nextPowerOfTwo(uint32(shardCount))
+	if cleanupTick <= 0 {
+		cleanupTick = time.Second
+	}
+	perShard := capacity / int(sc)
+	if perShard <= 0 {
+		perShard = 1
+	}
+
+	shards := make([]*shard[K, V], sc)
+	for i := uint32(0); i < sc; i++ {
+		shards[i] = &shard[K, V]{
+			ll:       list.New(),
+			cache:    make(map[K]*list.Element),
+			capacity: perShard,
+			ttl:      ttl,
 		}
-		l.ll.MoveToFront(el)
-		return ent.value, true
 	}
-	return zero, false
+
+	c := &LRUCache[K, V]{
+		shards:      shards,
+		shardMask:   sc - 1,
+		shardCount:  sc,
+		cleanupTick: cleanupTick,
+		stopCh:      make(chan struct{}),
+	}
+	c.wg.Add(1)
+	go c.cleanupWorker()
+
+	return c
 }
 
-func (l *LRUCache[K, V]) Set(k K, v V) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if el, ok := l.cache[k]; ok {
-		el.Value = entry[K, V]{key: k, value: v, exp: time.Now().Add(l.ttl)}
-		l.ll.MoveToFront(el)
-		return
-	}
-	el := l.ll.PushFront(entry[K, V]{key: k, value: v, exp: time.Now().Add(l.ttl)})
-	l.cache[k] = el
-	if l.ll.Len() > l.capacity {
-		l.removeOldest()
+func (c *LRUCache[K, V]) Stop() {
+	close(c.stopCh)
+	c.wg.Wait()
+}
+
+func (c *LRUCache[K, V]) Get(k K) (V, bool) {
+	s := c.getShard(k)
+	return s.get(k)
+}
+
+func (c *LRUCache[K, V]) Set(k K, v V) {
+	s := c.getShard(k)
+	before, evicted := s.set(k, v)
+	if !before {
+		atomic.AddInt64(&c.totalItems, 1)
+		if evicted {
+			atomic.AddInt64(&c.totalItems, -1)
+		}
 	}
 }
 
-func (l *LRUCache[K, V]) removeOldest() {
-	el := l.ll.Back()
-	if el != nil {
-		ent := el.Value.(entry[K, V])
-		delete(l.cache, ent.key)
-		l.ll.Remove(el)
+func (c *LRUCache[K, V]) Delete(k K) {
+	s := c.getShard(k)
+	removed := s.delete(k)
+	if removed {
+		atomic.AddInt64(&c.totalItems, -1)
 	}
 }
 
-func (l *LRUCache[K, V]) WarmUp(kvs map[K]V) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+func (c *LRUCache[K, V]) Len() int64 {
+	return atomic.LoadInt64(&c.totalItems)
+}
+
+func (c *LRUCache[K, V]) WarmUp(kvs map[K]V) {
 	for k, v := range kvs {
-		el := l.ll.PushFront(entry[K, V]{key: k, value: v, exp: time.Now().Add(l.ttl)})
-		l.cache[k] = el
-		if l.ll.Len() > l.capacity {
-			l.removeOldest()
-		}
+		c.Set(k, v)
 	}
 }

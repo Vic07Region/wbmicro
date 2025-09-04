@@ -2,14 +2,15 @@ package app
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"time"
-	"wbmicrotw/internal/entity"
 
 	"wbmicrotw/internal/config"
+	"wbmicrotw/internal/entity"
 	httph "wbmicrotw/internal/http"
 	"wbmicrotw/internal/repository/cache"
 	"wbmicrotw/internal/repository/kafka"
@@ -37,7 +38,7 @@ func Run(cfg config.Config) error {
 
 	repo := postgres.NewRepo(pool, cfg.QueryTTL)
 
-	c := cache.NewLRUCache[string, *entity.Order](cfg.CacheCapacity, cfg.CacheTTL)
+	c := cache.NewLRUCache[string, *entity.Order](cfg.CacheCapacity, cfg.ShardCount, cfg.CacheTTL, cfg.CleanupTick)
 
 	svc := service.NewOrderService(repo, c)
 	if err := svc.WarmUp(ctx, cfg.WarmupLimit); err != nil {
@@ -60,7 +61,7 @@ func Run(cfg config.Config) error {
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux}
 	go func() {
 		log.Printf("HTTP listening on %s", cfg.HTTPAddr)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("http error: %v", err)
 		}
 	}()

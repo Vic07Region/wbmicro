@@ -2,17 +2,18 @@ package http
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 
-	"wbmicrotw/internal/service"
+	"wbmicrotw/internal/entity"
 )
 
 type Handler struct {
-	svc *service.OrderService
+	svc entity.OrderService
 }
 
-func NewHandler(svc *service.OrderService) *Handler { return &Handler{svc: svc} }
+func NewHandler(svc entity.OrderService) *Handler { return &Handler{svc: svc} }
 
 func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/order/")
@@ -27,10 +28,18 @@ func (h *Handler) GetOrder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(o)
+	err = json.NewEncoder(w).Encode(o)
+	if err != nil {
+		log.Println("failed json encoding orders", err)
+	}
 }
 
 func (h *Handler) Health(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 	w.WriteHeader(http.StatusOK)
-	w.Write([]byte(`{"status":"ok"}`))
+	if _, err := w.Write([]byte(`{"status":"ok"}`)); err != nil {
+		log.Println("failed to write response error:", err)
+	}
 }

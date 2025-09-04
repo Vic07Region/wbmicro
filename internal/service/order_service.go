@@ -2,21 +2,16 @@ package service
 
 import (
 	"context"
+
 	"wbmicrotw/internal/entity"
 )
 
 type OrderService struct {
 	repo  entity.OrderRepository
-	cache Cache
+	cache entity.Cache
 }
 
-type Cache interface {
-	Get(string) (*entity.Order, bool)
-	Set(string, *entity.Order)
-	WarmUp(map[string]*entity.Order)
-}
-
-func NewOrderService(repo entity.OrderRepository, cache Cache) *OrderService {
+func NewOrderService(repo entity.OrderRepository, cache entity.Cache) *OrderService {
 	return &OrderService{repo: repo, cache: cache}
 }
 

@@ -5,6 +5,8 @@ APP=order_service
 help:
 	@echo "🎯 Доступные команды:"
 	@echo "	run - запуск проекта go run ./cmd"
+	@echo "	migrate-up - запуск мигратора в режиме UP (накатить)"
+	@echo "	migrate-down - запуск мигратора в режиме DOWN (откат)"
 	@echo "	up - собираем проект в докере и запускаем"
 	@echo "	down - останавливаем докер и все контейнеры и удаляем их"
 	@echo "	kafka-topic - вывод списка топиков кафки"
@@ -12,6 +14,12 @@ help:
 
 run:
 	@go run ./cmd
+
+migrate-up:
+	@CONFIG_PATH=./config/config.yaml go run ./cmd/migrate -direction up
+
+migrate-down:
+	@CONFIG_PATH=./config/config.yaml go run ./cmd/migrate -direction down
 
 up:
 	@cd deploy && docker compose --env-file .env.example up -d --build
