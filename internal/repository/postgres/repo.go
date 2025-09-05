@@ -6,10 +6,10 @@ import (
 	"log"
 	"time"
 
+	"wbmicrotw/internal/entity"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"wbmicrotw/internal/entity"
 )
 
 type Repo struct {
@@ -34,7 +34,11 @@ func (r *Repo) Save(ctx context.Context, o *entity.Order) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() {
+		if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
+			log.Printf("rollback failed: %v", err)
+		}
+	}()
 	queryOrder := `
 INSERT INTO orders(order_uid, track_number, entry, locale, internal_signature,
                    customer_id, delivery_service, shardkey, sm_id, date_created, oof_shard)
@@ -69,20 +73,24 @@ ON CONFLICT (order_uid) DO UPDATE SET
 	}
 
 	queryPayment := `
-INSERT INTO payments(order_uid, transaction, request_id, currency, provider, amount, payment_dt, bank, delivery_cost, goods_total, custom_fee)
-VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-ON CONFLICT (order_uid) DO UPDATE SET
-  transaction=EXCLUDED.transaction,
-  request_id=EXCLUDED.request_id,
-  currency=EXCLUDED.currency,
-  provider=EXCLUDED.provider,
-  amount=EXCLUDED.amount,
-  payment_dt=EXCLUDED.payment_dt,
-  bank=EXCLUDED.bank,
-  delivery_cost=EXCLUDED.delivery_cost,
-  goods_total=EXCLUDED.goods_total,
-  custom_fee=EXCLUDED.custom_fee
-`
+	INSERT INTO payments(
+	                     order_uid, transaction, request_id, currency, 
+	                     provider, amount, payment_dt, bank, delivery_cost, 
+	                     goods_total, custom_fee
+	                     )
+	VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+	ON CONFLICT (order_uid) DO UPDATE SET
+	  transaction=EXCLUDED.transaction,
+	  request_id=EXCLUDED.request_id,
+	  currency=EXCLUDED.currency,
+	  provider=EXCLUDED.provider,
+	  amount=EXCLUDED.amount,
+	  payment_dt=EXCLUDED.payment_dt,
+	  bank=EXCLUDED.bank,
+	  delivery_cost=EXCLUDED.delivery_cost,
+	  goods_total=EXCLUDED.goods_total,
+	  custom_fee=EXCLUDED.custom_fee
+	`
 	if _, err = tx.Exec(ctx, queryPayment, o.OrderUID, o.Payment.Transaction, o.Payment.RequestID, o.Payment.Currency,
 		o.Payment.Provider, o.Payment.Amount, o.Payment.PaymentDT, o.Payment.Bank,
 		o.Payment.DeliveryCost, o.Payment.GoodsTotal, o.Payment.CustomFee); err != nil {
@@ -95,12 +103,10 @@ ON CONFLICT (order_uid) DO UPDATE SET
 	if len(o.Items) > 0 {
 		rows := make([][]any, 0, len(o.Items))
 		for _, it := range o.Items {
-
 			var rid string
 			if it.Rid != "" {
 				rid = it.Rid
 			} else {
-				log.Println("rid is empty") //TODO:Fix продумать и замненить на нормальную реализацию
 				continue
 			}
 			rows = append(rows, []any{
@@ -157,8 +163,10 @@ func (r *Repo) GetByID(ctx context.Context, id string) (*entity.Order, error) {
 	err := row.Scan(
 		&o.OrderUID, &o.TrackNumber, &o.Entry, &o.Locale, &o.InternalSignature,
 		&o.CustomerID, &o.DeliveryService, &o.ShardKey, &o.SmID, &o.DateCreated, &o.OofShard,
-		&o.Delivery.Name, &o.Delivery.Phone, &o.Delivery.Zip, &o.Delivery.City, &o.Delivery.Address, &o.Delivery.Region, &o.Delivery.Email,
-		&o.Payment.Transaction, &o.Payment.RequestID, &o.Payment.Currency, &o.Payment.Provider, &o.Payment.Amount, &o.Payment.PaymentDT,
+		&o.Delivery.Name, &o.Delivery.Phone, &o.Delivery.Zip, &o.Delivery.City,
+		&o.Delivery.Address, &o.Delivery.Region, &o.Delivery.Email,
+		&o.Payment.Transaction, &o.Payment.RequestID, &o.Payment.Currency,
+		&o.Payment.Provider, &o.Payment.Amount, &o.Payment.PaymentDT,
 		&o.Payment.Bank, &o.Payment.DeliveryCost, &o.Payment.GoodsTotal, &o.Payment.CustomFee,
 	)
 	if err != nil {
@@ -192,7 +200,7 @@ func (r *Repo) GetByID(ctx context.Context, id string) (*entity.Order, error) {
 	return &o, nil
 }
 
-// GetRecentOrders для прогрева кеша
+// GetRecentOrders для прогрева кеша.
 func (r *Repo) GetRecentOrders(ctx context.Context, limit int) ([]*entity.Order, error) {
 	if limit <= 0 {
 		return nil, errors.New("limit must be > 0")

@@ -19,7 +19,10 @@ func UIHandler() http.Handler {
 				http.Error(w, "file not found", http.StatusNotFound)
 				return
 			}
-			w.Write(data)
+			_, err = w.Write(data)
+			if err != nil {
+				return
+			}
 			return
 		}
 		fileServer.ServeHTTP(w, r)

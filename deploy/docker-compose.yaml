@@ -8,7 +8,6 @@ services:
     ports: ["5432:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ../migrations:/docker-entrypoint-initdb.d
     healthcheck:
       test: ["CMD-SHELL","pg_isready -U order_user -d orders"]
       interval: 5s
@@ -28,9 +27,37 @@ services:
       KAFKA_CFG_LISTENERS: PLAINTEXT://0.0.0.0:9092,OUTSIDE://0.0.0.0:29092
       KAFKA_CFG_ADVERTISED_LISTENERS: PLAINTEXT://broker:9092,OUTSIDE://localhost:29092
       KAFKA_CFG_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,OUTSIDE:PLAINTEXT
-      KAFKA_CFG_AUTO_CREATE_TOPICS_ENABLE: "true"
       ALLOW_PLAINTEXT_LISTENER: "yes"
     depends_on: [zookeeper]
+
+  kafka-init:
+    image: bitnami/kafka:3.7
+    depends_on:
+      broker:
+        condition: service_started
+    command: |
+      /bin/sh -c "
+      echo '⏳ Ожидаем готовности Kafka...'
+      until /opt/bitnami/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server broker:9092; do
+        echo 'Kafka ещё не готова — ждём 5 сек...'
+        sleep 5
+      done
+      echo '✅ Kafka готова'
+      /opt/bitnami/kafka/bin/kafka-topics.sh --create --if-not-exists --bootstrap-server broker:9092 --topic \"$KAFKA_TOPIC\" --partitions 1 --replication-factor 1
+      /opt/bitnami/kafka/bin/kafka-topics.sh --create --if-not-exists --bootstrap-server broker:9092 --topic \"$KAFKA_TOPIC.dlq\" --partitions 1 --replication-factor 1
+      echo '🎉 Инициализация завершена'
+      "
+    environment:
+      KAFKA_TOPIC: "orders"
+
+  migrator:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    env_file: .env.example
+    depends_on:
+      postgres: { condition: service_healthy }
+    command: ["/bin/migrator", "-direction=up"]
 
   order_service:
     build:
@@ -39,7 +66,11 @@ services:
     env_file: .env.example
     ports: ["8081:8081"]
     depends_on:
+      migrator:
+        condition: service_completed_successfully
       postgres: { condition: service_healthy }
+      kafka-init:
+        condition: service_completed_successfully
       broker:
         condition: service_started
 
