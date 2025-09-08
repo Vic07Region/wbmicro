@@ -72,5 +72,6 @@ func Run(cfg config.Config) error {
 	defer cancel()
 	_ = srv.Shutdown(ctxTimeout)
 	_ = consumer.Close()
+	c.Stop()
 	return nil
 }
