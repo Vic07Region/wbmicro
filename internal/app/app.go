@@ -55,7 +55,7 @@ func Run(cfg config.Config) error {
 	mux := http.NewServeMux()
 	h := httph.NewHandler(svc)
 	mux.HandleFunc("/order/", h.GetOrder)
-	mux.HandleFunc("/healthz", h.Health)
+	mux.HandleFunc("/health", h.Health)
 	mux.Handle("/", httph.UIHandler())
 
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux}
